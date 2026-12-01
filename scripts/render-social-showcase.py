@@ -56,6 +56,28 @@ if not Path(FONT).exists():
     BOLD = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 
 
+# Where the Reel's scroll stops: just above the site's footer (Zach, 1 Dec:
+# the flops "weren't actually filling out the screen", and Vast's reel spent
+# its last few seconds on a black link list). Only a footer in the bottom half
+# of the page counts, and only when at least two screens are left to scroll.
+CONTENT_BOTTOM = """() => {
+  const max = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+  const H = document.documentElement.scrollHeight;
+  let top = Infinity;
+  for (const el of document.querySelectorAll('footer, [role=contentinfo], [class*="footer" i], [id*="footer" i]')) {
+    const st = getComputedStyle(el);
+    if (st.position === 'fixed' || st.display === 'none' || st.visibility === 'hidden') continue;
+    const r = el.getBoundingClientRect();
+    if (r.height < 60 || r.width < innerWidth * 0.5) continue;
+    const t = r.top + scrollY;
+    if (t > H * 0.5 && t < top) top = t;
+  }
+  if (!isFinite(top)) return max;
+  const end = Math.round(top - innerHeight);
+  return end >= innerHeight * 2 ? Math.min(max, end) : max;
+}"""
+
+
 def safe_host(url):
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
@@ -640,6 +662,11 @@ def capture():
         reel.wait_for_timeout(500)
         bottom = reel.evaluate("Math.max(0, document.documentElement.scrollHeight - innerHeight)")
         step_ms = 1000 / FPS
+        if bottom >= 300:
+            content = reel.evaluate(CONTENT_BOTTOM)
+            if content < bottom:
+                print(f"Stopping above the footer: {content}px of {bottom}px", flush=True)
+            bottom = content
         if bottom < 300:
             # No page scroll: a WebGL or scroll-jacked site (common among award
             # winners) that moves on wheel events instead. Scroll it the way a
@@ -691,7 +718,12 @@ def _fill(path):
     bars = min(1.0, (left + right) / len(cols))
     hist = np.bincount((a // 8).astype(np.int64).ravel(), minlength=32)
     blank = float(hist.max() / a.size)
-    return round(bars, 2), round(blank, 2)
+    # busy: share of 8x8 blocks with real detail (type, imagery, colour
+    # edges). A lone line of text on a dark page scores near zero; Sweet Tape's
+    # packed screens score high (1 Dec calibration in the PR).
+    blocks = a[: a.shape[0] // 8 * 8, : a.shape[1] // 8 * 8].reshape(a.shape[0] // 8, 8, a.shape[1] // 8, 8)
+    busy = float((blocks.std(axis=(1, 3)) > 10).mean())
+    return round(bars, 2), round(blank, 2), round(busy, 2)
 
 
 def preflight():
@@ -728,6 +760,8 @@ def preflight():
         dismiss_cookies(page)
         bottom = page.evaluate("Math.max(0, document.documentElement.scrollHeight - innerHeight)")
         kind = "page" if bottom >= 300 else "wheel"
+        if kind == "page":
+            bottom = page.evaluate(CONTENT_BOTTOM)
         height = REEL_VIEWPORT["height"]
         page.mouse.move(REEL_VIEWPORT["width"] / 2, height / 2)
         # Shoot where the Reel will actually be at the final check's frame
@@ -756,7 +790,7 @@ def preflight():
     diffs = _motion(paths)
     fills = [_fill(p) for p in paths]
     stats = {"kind": kind, "screens": round(bottom / height, 1), "diffs": diffs, "changed": sum(d > 4 for d in diffs),
-             "bars": [f[0] for f in fills], "blank": [f[1] for f in fills]}
+             "bars": [f[0] for f in fills], "blank": [f[1] for f in fills], "busy": [f[2] for f in fills]}
     (OUT / "preflight.json").write_text(json.dumps(stats))
     print(f"Preflight: {stats}", flush=True)
 
