@@ -798,6 +798,17 @@ def preflight():
 def check_motion():
     """Belt and braces after the full capture: a Reel whose screen hardly changes isn't worth posting."""
     paths = sorted(FRAMES.glob("*.jpg"))
+    from quality import strongest_section
+    from PIL import ImageStat
+    def stats(path):
+        with Image.open(path) as img:
+            contrast = ImageStat.Stat(img.convert("L").resize((128,72))).stddev[0]
+        return (*_fill(path),contrast)
+    start, end = strongest_section([stats(p) for p in paths[::FPS//4]],FPS,len(paths))
+    # FRAMES contains only this worker's temporary JPEGs.
+    for p in paths[:start]+paths[end:]:
+        p.unlink()
+    paths=paths[start:end]
     sample = paths[:: max(1, len(paths) // 16)]
     diffs = _motion(sample)
     changed = sum(d > 4 for d in diffs)
