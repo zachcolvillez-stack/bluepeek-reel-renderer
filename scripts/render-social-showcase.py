@@ -30,12 +30,12 @@ FRAMES.mkdir(exist_ok=True)
 FPS = 60
 # Optional third argument caps the Reel length in seconds (handy for tests).
 MAX_SECONDS = float(sys.argv[3]) if len(sys.argv) > 3 else 36.0
-HOLD_START, HOLD_END, RAMP = 1.0, 1.0, 0.7
+HOLD_START, HOLD_END, RAMP = 0.35, 0.45, 0.55
 # Reel pacing, in screens per second and seconds (see reel_timeline).
 # 20 Nov, Zach: "it kinda scrolls through these sites too fast". Long pages
 # had been flying past at up to 1.8 screens a second, so text was unreadable
 # on a phone. Now at most 1.1 screens a second; a long page ends part-way down.
-REEL_TARGET_SECONDS, SPEED_MIN, SPEED_MAX = 20.0, 0.6, 1.1
+REEL_TARGET_SECONDS, SPEED_MIN, SPEED_MAX = 15.0, 0.6, 1.1
 # Wheel-scrolled (WebGL) sites: no page length to fit, so a set pace.
 WHEEL_SPEED = 0.8
 # The Reel shows the desktop site on a MacBook in a moody room
@@ -802,6 +802,9 @@ def check_motion():
     diffs = _motion(sample)
     changed = sum(d > 4 for d in diffs)
     print(f"Reel motion: {changed}/{len(diffs)} steps changed {diffs}", flush=True)
+    fills = [_fill(p) for p in sample]
+    if fills[0][1] > .95 or sum(blank < .88 and bars < .45 and busy >= .07 for bars,blank,busy in fills) < len(fills)*.5:
+        raise RuntimeError("Capture is too empty")
     if changed < 4:
         raise RuntimeError(f"Reel barely moves ({changed}/{len(diffs)} steps changed): the site didn't scroll or got stuck")
 
@@ -944,11 +947,12 @@ def pick(seed, items):
 _COMPOSITOR = None
 
 
-def _init_compositor(plate, size, light, hook):
+def _init_compositor(plate, size, light, hook, focus):
     global _COMPOSITOR
     sys.path.insert(0, str(Path(__file__).parent / "macbook"))
     from composite import MacbookCompositor
     _COMPOSITOR = MacbookCompositor(plate, size, out_size=MASTER, light=light, hook=hook)
+    _COMPOSITOR.focus = focus
 
 
 def _composite_frame(job):
@@ -1000,6 +1004,11 @@ def render_reel():
         "-map", "[m]", "-map", "[a1]", *video_opts("16"), str(OUT / "reel-4k.mp4"),
         "-map", "[s]", "-map", "[a2]", *video_opts("15"), str(OUT / "reel.mp4"),
     ]
+    # Punch in on the richest section, avoiding blank backgrounds and empty edges.
+    def detail(t):
+        bars, blank, busy = _fill(paths[int(t * (frames - 1))])
+        return busy - .55 * blank - .6 * bars
+    focus = max([.39, .45, .51, .57, .63, .69], key=detail)
     encoder = subprocess.Popen(command, stdin=subprocess.PIPE)
     # Composite on every core (GitHub runners have several; one core took
     # ~10 min of a ~15 min render). Each worker builds its own compositor;
@@ -1009,7 +1018,7 @@ def render_reel():
     print(f"Compositing with {workers} workers", flush=True)
     jobs = [(str(path), i / max(1, frames - 1), i / FPS) for i, path in enumerate(paths)]
     ctx = mp.get_context("fork") if "fork" in mp.get_all_start_methods() else mp.get_context()
-    with ctx.Pool(workers, initializer=_init_compositor, initargs=(plate, Image.open(paths[0]).size, light, hook)) as pool:
+    with ctx.Pool(workers, initializer=_init_compositor, initargs=(plate, Image.open(paths[0]).size, light, hook, focus)) as pool:
         for i, data in enumerate(pool.imap(_composite_frame, jobs, chunksize=6)):
             encoder.stdin.write(data)
             if i % 240 == 0:

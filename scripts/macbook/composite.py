@@ -171,6 +171,12 @@ def render_hook(text, width, top, bottom, dark=False):
                 else:
                     lines.append(line); line = w
             lines.append(line)
+        if len(lines) == 2:
+            words = text.split()
+            options = [(' '.join(words[:i]), ' '.join(words[i:])) for i in range(1,len(words))]
+            options = [o for o in options if max(map(font.getlength,o)) <= width*.84]
+            if options:
+                lines = min(options,key=lambda pair: abs(font.getlength(pair[0])-font.getlength(pair[1])))
         lh = int(size * 1.22)
         if len(lines) * lh <= bottom - top or size <= 40 * k:
             break
@@ -202,6 +208,7 @@ class MacbookCompositor:
         self.plate = relight(Image.open(HERE / plate["file"]).convert("RGB"), light if plate.get("relight", True) else None)
         self.out_size = out_size
         self.push_in = push_in
+        self.focus = .45
         W, H = self.plate.size
         q = plate["screen"]
         quad = [q["tl"], q["tr"], q["br"], q["bl"]]
@@ -286,7 +293,11 @@ class MacbookCompositor:
         self.hook_layer = render_hook(hook, ow, top, bottom, dark=dark) if hook else None
 
     def _box(self, t):
-        z = 1 + self.push_in * _ease(t)
+        # Keep the original desk framing, then show the actual design up close.
+        # Use the virtual camera before downsampling so the close-up retains detail.
+        reveal = _ease(min(1, max(0, (t - self.focus + .16) / .07)))
+        pullback = _ease(min(1, max(0, (t - self.focus - .10) / .13)))
+        z = 1 + self.push_in * _ease(t) + .43 * (reveal - pullback)
         ww, wh = self.win[0] / z, self.win[1] / z
         W, H = self.plate.size
         cx = min(max(self.center[0], ww / 2), W - ww / 2)
@@ -334,8 +345,8 @@ class MacbookCompositor:
         # bilinear left it visibly soft on a phone.
         out = img.resize(self.out_size, Image.Resampling.LANCZOS, box=self._box(t))
         if self.hook_layer is not None:
-            # Fade the hook in over the first half-second.
-            a = 1.0 if seconds is None else min(1.0, max(0.0, (seconds - 0.15) / 0.45))
+            # Readable on frame one. Clear the type for the scrolling reveal.
+            a = 1.0 if seconds is None else min(1.0, max(0.0, (3.15 - seconds) / 0.35))
             if a > 0:
                 layer = self.hook_layer if a >= 1 else Image.fromarray((np.asarray(self.hook_layer) * np.array([1, 1, 1, a])).astype(np.uint8))
                 out.paste(layer, (0, 0), layer)
