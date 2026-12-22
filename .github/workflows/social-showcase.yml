@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        slot: [8]
+        slot: [12,23,25,30,40,72,81,85,94]
     concurrency:
       group: ig-master-${{ matrix.slot }}
       cancel-in-progress: false
