@@ -60,13 +60,9 @@ async function main() {
   if (claimError) throw claimError;
   if (!claimed) { console.log("Another worker claimed the job."); return; }
 
-  // One uploaded track per Reel from the dashboard's music library: the one
-  // used least across recent reels (ties random), so the same song doesn't
-  // come round twice in a row (Zach, 21 Nov: "start using different music").
-  const { data: tracks } = await db.from("social_reel_tracks").select("name,url,start_seconds").eq("active", true).order("id");
-  const { data: recent } = await db.from("social_showcases").select("reel_meta").not("reel_meta->>music", "is", null)
-    .order("updated_at", { ascending: false }).limit(60);
-  const reelMusic = leastUsed(tracks ?? [], (recent ?? []).map((r) => (r.reel_meta as { music?: string } | null)?.music ?? ""));
+  // Only the Instagram website-scroll publisher selects music.
+  // Keep all masters free of added tracks, including clip compilations.
+  const reelMusic = null;
 
   const dir = mkdtempSync(join(tmpdir(), "bluepeek-showcase-"));
   try {
